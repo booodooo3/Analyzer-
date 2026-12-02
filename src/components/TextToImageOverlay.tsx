@@ -56,7 +56,9 @@ export const TextToImageOverlay: React.FC<TextToImageOverlayProps> = ({ isOpen, 
         const files = e.target.files;
         if (files) {
             const availableSlots = Math.max(0, maxImages - userImages.length);
-            const selectedFiles = Array.from(files).slice(0, availableSlots);
+            const selectedFiles = Array.from(files)
+                .filter((file): file is File => file instanceof File)
+                .slice(0, availableSlots);
             if (selectedFiles.length < files.length) {
                 setError(`This model supports up to ${maxImages} reference images.`);
             }

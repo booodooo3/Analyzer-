@@ -1,18 +1,32 @@
 
 import Replicate from "replicate";
 import { createClerkClient } from "@clerk/clerk-sdk-node";
+import { extractReplicateOutputUrl } from "../../src/services/replicateOutput.js";
 
 const clerkClient = createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY });
 
 const prepareReplicateImage = (image) => {
-  if (typeof image !== "string" || !image.startsWith("data:")) return image;
-
-  const match = /^data:(image\/[a-z0-9.+-]+);base64,([a-z0-9+/]+={0,2})$/i.exec(image);
-  if (!match) {
-    throw new Error("Invalid image data. Please upload a supported image.");
+  if (typeof image !== "string" || !image.trim()) {
+    throw new Error("Reference images must be non-empty image strings.");
   }
 
-  return new Blob([Buffer.from(match[2], "base64")], { type: match[1] });
+  if (image.startsWith("data:")) {
+    const match = /^data:(image\/[a-z0-9.+-]+);base64,([a-z0-9+/]+={0,2})$/i.exec(image);
+    if (!match) {
+      throw new Error("Invalid image data. Please upload a supported image.");
+    }
+
+    return new Blob([Buffer.from(match[2], "base64")], { type: match[1] });
+  }
+
+  try {
+    const imageUrl = new URL(image);
+    if (imageUrl.protocol === "http:" || imageUrl.protocol === "https:") return image;
+  } catch {
+    throw new Error("Reference images must be valid HTTP(S) URLs or base64 image data.");
+  }
+
+  throw new Error("Reference images must be valid HTTP(S) URLs or base64 image data.");
 };
 
 export const createTextToImageHandler = (billingFeature) => async (req, context) => {
@@ -39,12 +53,16 @@ export const createTextToImageHandler = (billingFeature) => async (req, context)
       const prediction = await replicate.predictions.get(predictionId);
       
       if (prediction.status === "succeeded") {
-        let finalImageUrl = prediction.output;
-        // Handle different output formats (array or object)
-        if (Array.isArray(prediction.output) && prediction.output.length > 0) {
-             finalImageUrl = prediction.output[0];
-        } else if (prediction.output?.url) {
-             finalImageUrl = prediction.output.url.toString();
+        const finalImageUrl = extractReplicateOutputUrl(prediction.output);
+        if (!finalImageUrl) {
+          console.error("Replicate succeeded without a valid image URL", {
+            predictionId,
+            outputType: Array.isArray(prediction.output) ? "array" : typeof prediction.output,
+          });
+          return new Response(JSON.stringify({
+            status: "failed",
+            error: "Replicate completed, but did not return a valid image URL.",
+          }), { headers });
         }
         
         return new Response(JSON.stringify({
@@ -52,12 +70,24 @@ export const createTextToImageHandler = (billingFeature) => async (req, context)
             output: finalImageUrl
         }), { headers });
       } else if (prediction.status === "failed" || prediction.status === "canceled") {
-         return new Response(JSON.stringify({ status: "failed", error: prediction.error }), { headers });
+         if (prediction.status === "failed") {
+           console.error("Replicate prediction failed", {
+             predictionId,
+             error: prediction.error,
+             logs: typeof prediction.logs === "string" ? prediction.logs.slice(-4000) : undefined,
+           });
+         }
+         return new Response(JSON.stringify({
+           status: "failed",
+           error: prediction.error || `Replicate prediction ${prediction.status}.`,
+         }), { headers });
       } else {
          return new Response(JSON.stringify({ status: prediction.status }), { headers });
       }
     } catch (error) {
-      return new Response(JSON.stringify({ error: error.message }), { status: 500, headers });
+      const status = Number.isInteger(error?.response?.status) ? error.response.status : 500;
+      console.error("Replicate prediction lookup failed", { predictionId, status, error: error.message });
+      return new Response(JSON.stringify({ error: error.message || "Failed to fetch prediction." }), { status, headers });
     }
   }
 
@@ -123,9 +153,6 @@ export const createTextToImageHandler = (billingFeature) => async (req, context)
 
     if (model === "bytedance/seedream-5-pro") {
       const supportedAspectRatios = ["match_input_image", "1:1", "4:3", "3:4", "16:9", "9:16", "3:2", "2:3", "21:9"];
-      if (images !== undefined && (!Array.isArray(images) || images.some((image) => typeof image !== "string"))) {
-        return new Response(JSON.stringify({ error: "Seedream 5 Pro reference images must be provided as an array of image URLs." }), { status: 400, headers });
-      }
       if (Array.isArray(images) && images.length > 10) {
         return new Response(JSON.stringify({ error: "Seedream 5 Pro supports up to 10 reference images." }), { status: 400, headers });
       }
@@ -144,6 +171,9 @@ export const createTextToImageHandler = (billingFeature) => async (req, context)
     }
 
     let replicateImages = images;
+    if (images !== undefined && !Array.isArray(images)) {
+      return new Response(JSON.stringify({ error: "Reference images must be provided as an array." }), { status: 400, headers });
+    }
     if (Array.isArray(images)) {
       try {
         replicateImages = images.map(prepareReplicateImage);
@@ -235,8 +265,10 @@ export const createTextToImageHandler = (billingFeature) => async (req, context)
     return new Response(JSON.stringify({ id: prediction.id, status: prediction.status }), { headers });
 
   } catch (error) {
-    console.error("Handler Error:", error);
-    return new Response(JSON.stringify({ error: error.message || "Internal Server Error" }), { status: 500, headers });
+    const status = Number.isInteger(error?.response?.status) ? error.response.status : 500;
+    const message = error.message || "Internal Server Error";
+    console.error("TextToImage handler failed", { status, error: message });
+    return new Response(JSON.stringify({ error: message }), { status, headers });
   }
 };
 

@@ -5,6 +5,69 @@ import { extractReplicateOutputUrl } from "../../src/services/replicateOutput.js
 
 const clerkClient = createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY });
 
+// Clerk merges nested metadata; null explicitly removes a prediction key.
+const forgetPredictionCost = async (userId, predictionId) => {
+  await clerkClient.users.updateUserMetadata(userId, {
+    privateMetadata: { textToImagePredictionCosts: { [predictionId]: null } },
+  });
+};
+
+const cleanupCompletedPrediction = async (req, predictionId) => {
+  try {
+    const authHeader = req.headers.get("Authorization");
+    if (!authHeader?.startsWith("Bearer ")) return;
+    const verified = await clerkClient.verifyToken(authHeader.slice(7));
+    const user = await clerkClient.users.getUser(verified.sub);
+    if (typeof user.privateMetadata?.textToImagePredictionCosts?.[predictionId] === "number") {
+      await forgetPredictionCost(verified.sub, predictionId);
+    }
+  } catch (error) {
+    // A Clerk bookkeeping failure must never hide a completed image.
+    console.warn("Clerk prediction cleanup failed", { predictionId, status: error?.status ?? error?.response?.status });
+  }
+};
+
+const rememberPredictionCost = async (replicate, userId, predictionId, cost) => {
+  const write = (entries) => clerkClient.users.updateUserMetadata(userId, {
+    privateMetadata: { textToImagePredictionCosts: entries },
+  });
+
+  try {
+    await write({ [predictionId]: cost });
+    return true;
+  } catch (error) {
+    console.warn("Clerk prediction tracking failed; trying cleanup", {
+      predictionId, status: error?.status ?? error?.response?.status,
+    });
+  }
+
+  // Recover space occupied by older successful jobs, without touching
+  // active jobs or removing records that could still need a refund.
+  try {
+    const user = await clerkClient.users.getUser(userId);
+    const entries = user.privateMetadata?.textToImagePredictionCosts ?? {};
+    const oldIds = Object.keys(entries).filter(id => id !== predictionId && typeof entries[id] === "number").slice(0, 24);
+    const completed = {};
+    for (let offset = 0; offset < oldIds.length; offset += 6) {
+      await Promise.all(oldIds.slice(offset, offset + 6).map(async (id) => {
+        try {
+          const oldPrediction = await replicate.predictions.get(id);
+          if (oldPrediction.status === "succeeded") completed[id] = null;
+        } catch (error) {
+          // Do not assume an inaccessible prediction is safe to delete.
+        }
+      }));
+    }
+    await write({ ...completed, [predictionId]: cost });
+    return true;
+  } catch (error) {
+    console.error("Clerk prediction tracking unavailable; returning existing prediction ID", {
+      predictionId, status: error?.status ?? error?.response?.status,
+    });
+    return false;
+  }
+};
+
 const prepareReplicateImage = (image) => {
   if (typeof image !== "string" || !image.trim()) {
     throw new Error("Reference images must be non-empty image strings.");
@@ -62,6 +125,7 @@ export const createTextToImageHandler = (billingFeature) => async (req, context)
       
       if (prediction.status === "succeeded") {
         const finalImageUrl = extractReplicateOutputUrl(prediction.output);
+        await cleanupCompletedPrediction(req, predictionId);
         if (!finalImageUrl) {
           return new Response(JSON.stringify({
             status: "failed",
@@ -103,21 +167,23 @@ export const createTextToImageHandler = (billingFeature) => async (req, context)
       }
 
       const prediction = await replicate.predictions.cancel(predictionId);
+      if (!["succeeded", "failed", "canceled"].includes(prediction?.status)) {
+        return new Response(JSON.stringify({ status: prediction?.status || "processing" }), { headers });
+      }
       const currentCredits = typeof user.publicMetadata.credits === "number" ? user.publicMetadata.credits : 3;
       const shouldRefund = prediction && (prediction.status === "canceled" || prediction.status === "failed");
-      const remainingCosts = { ...predictionCosts };
-      delete remainingCosts[predictionId];
+      
 
       await clerkClient.users.updateUserMetadata(userId, {
         ...(shouldRefund ? { publicMetadata: { credits: currentCredits + refundCost } } : {}),
-        privateMetadata: { textToImagePredictionCosts: remainingCosts },
+        privateMetadata: { textToImagePredictionCosts: { [predictionId]: null } },
       });
 
       if (shouldRefund) {
         console.log(`✅ TextToImage: Refunded ${refundCost}. New balance: ${currentCredits + refundCost}`);
       }
 
-      return new Response(JSON.stringify({ status: "canceled" }), { headers });
+      return new Response(JSON.stringify({ status: prediction.status }), { headers });
     } catch (error) {
       return new Response(JSON.stringify({ error: error.message }), { status: 500, headers });
     }
@@ -207,7 +273,7 @@ export const createTextToImageHandler = (billingFeature) => async (req, context)
           size: size,
           aspect_ratio: aspect,
           output_format: outputFormat,
-          disable_safety_checker: true,
+          ...(model === "bytedance/seedream-5-pro" ? {} : { disable_safety_checker: true }),
         };
 
     if (replicateImages && replicateImages.length > 0) {
@@ -219,28 +285,25 @@ export const createTextToImageHandler = (billingFeature) => async (req, context)
     }
 
     // 3. Call Replicate
-    console.log(`🚀 Starting TextToImage generation with prompt: ${input.prompt}, model: ${model}`);
+    console.log(`🚀 Starting TextToImage generation, model: ${model}`);
 
     const prediction = await replicate.predictions.create({
       model: model,
       input: input
     });
 
-    const user = await clerkClient.users.getUser(userId);
-    const predictionCosts = user.privateMetadata?.textToImagePredictionCosts;
-    await clerkClient.users.updateUserMetadata(userId, {
-      privateMetadata: {
-        textToImagePredictionCosts: {
-          ...(predictionCosts && typeof predictionCosts === "object" ? predictionCosts : {}),
-          [prediction.id]: cost,
-        },
-      },
-    });
+    // Prediction already exists and may incur a charge. Do not turn a
+    // subsequent Clerk error into a failed generation or trigger a new POST.
+    const trackingSaved = await rememberPredictionCost(replicate, userId, prediction.id, cost);
 
-    return new Response(JSON.stringify({ id: prediction.id, status: prediction.status }), { headers });
+    return new Response(JSON.stringify({
+      id: prediction.id,
+      status: prediction.status,
+      ...(trackingSaved ? {} : { warning: "Prediction started; cancellation credit tracking is temporarily unavailable." }),
+    }), { headers });
 
   } catch (error) {
-    console.error("Handler Error:", error);
+    console.error("Text-to-image start failed", { status: error?.status ?? error?.response?.status, message: error.message });
     const status = Number.isInteger(error?.response?.status) ? error.response.status : 500;
     return new Response(JSON.stringify({ error: error.message || "Internal Server Error" }), { status, headers });
   }

@@ -41,6 +41,10 @@ export const TextToImageOverlay: React.FC<TextToImageOverlayProps> = ({ isOpen, 
     return () => clearInterval(interval);
   }, []);
 
+  useEffect(() => {
+    setSize(model === 'bytedance/seedream-5-pro' ? '2K' : '4K');
+  }, [model]);
+
     const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
         const files = e.target.files;
         if (files) {
@@ -224,6 +228,7 @@ export const TextToImageOverlay: React.FC<TextToImageOverlayProps> = ({ isOpen, 
                                 className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500 text-white"
                             >
                                 <option value="bytedance/seedream-4.5">Seedream 4.5</option>
+                                <option value="bytedance/seedream-5-pro">Seedream 5 Pro</option>
                             </select>
                         </div>
 
@@ -267,7 +272,14 @@ export const TextToImageOverlay: React.FC<TextToImageOverlayProps> = ({ isOpen, 
                                     onChange={(e) => setSize(e.target.value)}
                                     className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-blue-500 text-white"
                                 >
-                                    <option value="4K">4K Resolution</option>
+                                    {model === 'bytedance/seedream-5-pro' ? (
+                                        <>
+                                            <option value="1K">1K (~2 megapixels)</option>
+                                            <option value="2K">2K (~4 megapixels)</option>
+                                        </>
+                                    ) : (
+                                        <option value="4K">4K Resolution</option>
+                                    )}
                                 </select>
                             </div>
                             <div className="space-y-1.5">

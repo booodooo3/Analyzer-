@@ -1145,7 +1145,7 @@ const App: React.FC = () => {
                         </div>
 
                         <div className="border-l-2 border-emerald-500 pl-3">
-                            <h4 className="text-emerald-400 font-semibold text-sm">Seedream 4.5 (Tex 2 Img)</h4>
+                            <h4 className="text-emerald-400 font-semibold text-sm">Seedream 4.5 & 5 Pro (Tex 2 Img)</h4>
                             <p className="text-xs text-zinc-400 mt-1">
                                 <strong>Best for:</strong> High-end text-to-image generation and image manipulation.
                                 <br/><strong>Features:</strong> Upload up to 14 reference images.

@@ -42,7 +42,11 @@ export const TextToImageOverlay: React.FC<TextToImageOverlayProps> = ({ isOpen, 
   }, []);
 
   useEffect(() => {
-    setSize(model === 'bytedance/seedream-5-pro' ? '2K' : '4K');
+    if (model === 'bytedance/seedream-5-pro') {
+        setSize('2K');
+    } else {
+        setSize('4K');
+    }
   }, [model]);
 
     const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -327,6 +331,67 @@ export const TextToImageOverlay: React.FC<TextToImageOverlayProps> = ({ isOpen, 
                 </button>
             )}
 
+            {/* Face & Expression Transfer */}
+            <div className="mt-4 pt-4 border-t border-white/10">
+                <h3 className="text-xs font-bold text-zinc-400 uppercase tracking-wider mb-3">Face & Expression</h3>
+                <div className="grid grid-cols-2 gap-2">
+                    {[
+                        { label: 'Open Mouth', prompt: 'Modify the face in the image to have an open mouth, highly detailed, realistic, 4k' },
+                        { label: 'Tongue Down', prompt: 'Modify the face in the image to stick the tongue out pointing downwards, highly detailed, realistic, 4k' },
+                        { label: 'Tongue Up', prompt: 'Modify the face in the image to stick the tongue out pointing upwards, highly detailed, realistic, 4k' },
+                        { label: 'Close Eyes', prompt: 'Modify the face in the image to have closed eyes, highly detailed, realistic, 4k' },
+                        { label: 'Look Right', prompt: 'Modify the face in the image to look to the right, highly detailed, realistic, 4k' },
+                        { label: 'Look Left', prompt: 'Modify the face in the image to look to the left, highly detailed, realistic, 4k' },
+                        { label: 'Look Forward', prompt: 'Modify the face in the image to look directly straight ahead at the camera, highly detailed, realistic, 4k' },
+                        { label: 'Bulging Eyes', prompt: 'Modify the face in the image to have naturally wide open eyes in shock, realistic human photography, 85mm portrait, photorealistic, not 3D, highly detailed, realistic, 4k' },
+                        { label: 'Kiss', prompt: 'Modify the face in the image to blow a kiss with puckered lips and showing a peace sign with fingers, photorealistic photography, highly detailed, realistic, 4k' },
+                        { label: 'Slight Smile', prompt: 'Modify the face in the image to have a gentle, slight smile, highly detailed, realistic, 4k' },
+                        { label: 'Laugh', prompt: 'Modify the face in the image to be laughing joyfully with an open mouth, highly detailed, realistic, 4k' },
+                        { label: 'Angry', prompt: 'Modify the face in the image to have an angry, furious expression with furrowed brows, highly detailed, realistic, 4k' },
+                        { label: 'Head Down', prompt: 'Modify the person in the image to tilt their head downwards, highly detailed, realistic, 4k' },
+                        { label: 'Head Up', prompt: 'Modify the person in the image to tilt their head upwards, highly detailed, realistic, 4k' }
+                    ].map((exp) => (
+                        <button
+                            key={exp.label}
+                            disabled={isGenerating || userImages.length === 0}
+                            onClick={() => {
+                                setPrompt(exp.prompt);
+                                handleGenerate(exp.prompt);
+                            }}
+                            className={`p-1.5 rounded-lg text-[10px] font-bold transition-all border flex items-center justify-center text-center min-h-[40px] ${
+                                isGenerating || userImages.length === 0
+                                ? 'bg-zinc-900/50 border-zinc-800 text-zinc-600 cursor-not-allowed'
+                                : 'bg-yellow-500/10 border-yellow-500 text-yellow-500 hover:bg-yellow-500 hover:text-black shadow-[0_0_10px_rgba(234,179,8,0.3)]'
+                            }`}
+                        >
+                            {exp.label}
+                        </button>
+                    ))}
+                </div>
+                {['bytedance/seedream-4.5', 'bytedance/seedream-5-pro'].includes(model) && (
+                    <button
+                        type="button"
+                        disabled={isGenerating || userImages.length < 2}
+                        onClick={() => {
+                            const resolution = model === 'bytedance/seedream-5-pro' ? '2k' : '4k';
+                            const swapPrompt = `Swap the face with his hair, his hairstyle, and his hair color from Image 1 onto the person in Image 2, highly detailed, realistic, ${resolution}`;
+                            setPrompt(swapPrompt);
+                            handleGenerate(swapPrompt);
+                        }}
+                        className={`w-full mt-2 p-2 rounded-lg text-xs font-bold transition-all border ${
+                            isGenerating || userImages.length < 2
+                                ? 'bg-zinc-900/50 border-zinc-800 text-zinc-600 cursor-not-allowed'
+                                : 'bg-green-600/20 border-green-500 text-green-400 hover:bg-green-600 hover:text-white'
+                        }`}
+                    >
+                        swap1 to 2
+                    </button>
+                )}
+                <p className="text-[10px] text-zinc-500 mt-3 text-center leading-relaxed">
+                    Upload <strong>Image 1 (Base)</strong> for expressions. For <strong>swap1 to 2</strong>, upload Image 1 as the source and Image 2 as the target.
+                </p>
+            </div>
+
             {/* Quick Virtual Try-On Options */}
             <div className="mt-4 pt-4 border-t border-white/10">
                 <h3 className="text-xs font-bold text-zinc-400 uppercase tracking-wider mb-3">Quick Try-On Options</h3>
@@ -359,22 +424,24 @@ export const TextToImageOverlay: React.FC<TextToImageOverlayProps> = ({ isOpen, 
                         </button>
                     ))}
                 </div>
-                <button
-                    type="button"
-                    disabled={isGenerating || userImages.length < 2}
-                    onClick={() => {
-                        const fittedPrompt = '(Image 2) is fitted onto the person (Image 1), with precise detail, matching the exact body posture and movement.';
-                        setPrompt(fittedPrompt);
-                        handleGenerate(fittedPrompt);
-                    }}
-                    className={`w-full mt-2 p-2 rounded-lg text-xs font-bold transition-all border ${
-                        isGenerating || userImages.length < 2
-                            ? 'bg-zinc-900/50 border-zinc-800 text-zinc-600 cursor-not-allowed'
-                            : 'bg-orange-600/20 border-orange-500 text-orange-400 hover:bg-orange-600 hover:text-white'
-                    }`}
-                >
-                    fitted
-                </button>
+                {['bytedance/seedream-4.5', 'bytedance/seedream-5-pro'].includes(model) && (
+                    <button
+                        type="button"
+                        disabled={isGenerating || userImages.length < 2}
+                        onClick={() => {
+                            const fittedPrompt = '(Image 2) is fitted onto the person (Image 1), with precise detail, matching the exact body posture and movement.';
+                            setPrompt(fittedPrompt);
+                            handleGenerate(fittedPrompt);
+                        }}
+                        className={`w-full mt-2 p-2 rounded-lg text-xs font-bold transition-all border ${
+                            isGenerating || userImages.length < 2
+                                ? 'bg-zinc-900/50 border-zinc-800 text-zinc-600 cursor-not-allowed'
+                                : 'bg-orange-600/20 border-orange-500 text-orange-400 hover:bg-orange-600 hover:text-white'
+                        }`}
+                    >
+                        fitted
+                    </button>
+                )}
                 <p className="text-[10px] text-zinc-500 mt-3 text-center leading-relaxed">
                     Upload <strong>Image 1 (Model)</strong> and <strong>Image 2 (Garment)</strong>, then click a category to auto-generate.
                 </p>

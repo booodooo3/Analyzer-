@@ -22,8 +22,8 @@ export const TextToImageOverlay: React.FC<TextToImageOverlayProps> = ({ isOpen, 
     const [imageDescriptions, setImageDescriptions] = useState<string[]>([]);
     const [prompt, setPrompt] = useState('');
     const [aspectRatio, setAspectRatio] = useState<'9:16' | '16:9' | 'Match Input Image'>('9:16');
-    const [model, setModel] = useState<string>('bytedance/seedream-5-pro');
-    const [size, setSize] = useState<string>('2K');
+    const [model, setModel] = useState<string>('bytedance/seedream-4.5');
+    const [size, setSize] = useState<string>('4K');
     const [outputFormat, setOutputFormat] = useState<string>('jpeg');
     const [isGenerating, setIsGenerating] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -44,25 +44,15 @@ export const TextToImageOverlay: React.FC<TextToImageOverlayProps> = ({ isOpen, 
   useEffect(() => {
     if (model === 'bytedance/seedream-5-pro') {
         setSize('2K');
-        setOutputFormat((currentFormat) => currentFormat === 'png' ? 'png' : 'jpeg');
     } else {
         setSize('4K');
     }
   }, [model]);
 
-    const maxImages = model === 'bytedance/seedream-5-pro' ? 10 : 14;
-
     const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
         const files = e.target.files;
         if (files) {
-            const availableSlots = Math.max(0, maxImages - userImages.length);
-            const selectedFiles = Array.from(files)
-                .filter((file): file is File => file instanceof File)
-                .slice(0, availableSlots);
-            if (selectedFiles.length < files.length) {
-                setError(`This model supports up to ${maxImages} reference images.`);
-            }
-            const newImagesPromises = selectedFiles.map((file) => {
+            const newImagesPromises = Array.from(files).map((file) => {
                 return new Promise<string>((resolve) => {
                     const reader = new FileReader();
                     reader.onload = (event) => {
@@ -75,12 +65,12 @@ export const TextToImageOverlay: React.FC<TextToImageOverlayProps> = ({ isOpen, 
             Promise.all(newImagesPromises).then((base64Images) => {
                 setUserImages(prev => {
                     const combined = [...prev, ...base64Images];
-                    return combined.slice(0, maxImages);
+                    return combined.slice(0, 14); // Limit to 14 images
                 });
                 setImageDescriptions(prev => {
-                    const newDesc = selectedFiles.map(() => '');
+                    const newDesc = Array.from(files).map(() => '');
                     const combined = [...prev, ...newDesc];
-                    return combined.slice(0, maxImages);
+                    return combined.slice(0, 14);
                 });
             });
         }
@@ -114,10 +104,6 @@ export const TextToImageOverlay: React.FC<TextToImageOverlayProps> = ({ isOpen, 
     // Only require at least one image
     if (userImages.length === 0) {
         setError("Please upload at least one image.");
-        return;
-    }
-    if (userImages.length > maxImages) {
-        setError(`This model supports up to ${maxImages} reference images. Remove ${userImages.length - maxImages} image(s) to continue.`);
         return;
     }
     if (!finalPrompt) {
@@ -242,10 +228,7 @@ export const TextToImageOverlay: React.FC<TextToImageOverlayProps> = ({ isOpen, 
                             </div>
                             <select 
                                 value={model}
-                                onChange={(e) => {
-                                    setModel(e.target.value);
-                                    setError(null);
-                                }}
+                                onChange={(e) => setModel(e.target.value)}
                                 className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500 text-white"
                             >
                                 <option value="bytedance/seedream-4.5">Seedream 4.5</option>
@@ -262,7 +245,6 @@ export const TextToImageOverlay: React.FC<TextToImageOverlayProps> = ({ isOpen, 
                              <textarea
                                  value={prompt}
                                  onChange={(e) => setPrompt(e.target.value)}
-                                 maxLength={4000}
                                  placeholder="Describe the changes or the target image..."
                                  className="w-full h-32 bg-[#111] border border-zinc-800 rounded-xl p-3 text-sm text-zinc-300 focus:outline-none focus:border-blue-500 resize-none"
                              />
@@ -304,7 +286,7 @@ export const TextToImageOverlay: React.FC<TextToImageOverlayProps> = ({ isOpen, 
                                     )}
                                 </select>
                             </div>
-                            {model === 'bytedance/seedream-5-pro' && <div className="space-y-1.5">
+                            <div className="space-y-1.5">
                                 <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Format</label>
                                 <select 
                                     value={outputFormat}
@@ -313,8 +295,9 @@ export const TextToImageOverlay: React.FC<TextToImageOverlayProps> = ({ isOpen, 
                                 >
                                     <option value="jpeg">JPEG</option>
                                     <option value="png">PNG</option>
+                                    <option value="webp">WEBP</option>
                                 </select>
-                            </div>}
+                            </div>
                         </div>
 
             <div className="space-y-2 text-xs text-zinc-500">
@@ -472,14 +455,11 @@ export const TextToImageOverlay: React.FC<TextToImageOverlayProps> = ({ isOpen, 
                 {/* Header for Upload Section */}
                 <div className="text-center">
                     <h2 className="text-xl font-bold text-white mb-2">Upload Reference Images</h2>
-                    <p className="text-sm text-zinc-400">You can upload between 1 to {maxImages} images to guide the generation.</p>
-                    {userImages.length > maxImages && (
-                        <p className="mt-1 text-xs text-red-400">Remove {userImages.length - maxImages} image(s) to use this model.</p>
-                    )}
+                    <p className="text-sm text-zinc-400">You can upload between 1 to 14 images to guide the generation.</p>
                 </div>
 
                 {/* Upload Area (Clickable) */}
-                {userImages.length < maxImages && (
+                {userImages.length < 14 && (
                     <div 
                         onClick={() => fileInputRef.current?.click()}
                         className={`relative w-full max-w-2xl rounded-2xl border-2 border-dashed border-zinc-800 bg-zinc-900/20 p-5 transition-all cursor-pointer flex flex-col items-center justify-center gap-4 group hover:border-zinc-600 sm:p-8`}
@@ -489,7 +469,7 @@ export const TextToImageOverlay: React.FC<TextToImageOverlayProps> = ({ isOpen, 
                                 <ImageIcon className="w-8 h-8" />
                             </div>
                             <p className="font-bold text-zinc-300">Click to browse or drag & drop</p>
-                            <p className="text-xs text-zinc-500 mt-1">Supports multiple selection ({userImages.length}/{maxImages} uploaded)</p>
+                            <p className="text-xs text-zinc-500 mt-1">Supports multiple selection ({userImages.length}/14 uploaded)</p>
                         </div>
                         <input 
                             type="file" 

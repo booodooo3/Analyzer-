@@ -1,22 +1,4 @@
 import { ImageData, GarmentType } from '../types';
-import { extractReplicateOutputUrl } from './replicateOutput.js';
-
-const getApiErrorMessage = async (response: Response) => {
-  const responseText = await response.text();
-  if (!responseText) return `Server Error: ${response.status}`;
-
-  try {
-    const errorData = JSON.parse(responseText);
-    if (typeof errorData.error === 'string' && errorData.error) return errorData.error;
-    if (errorData.detail !== undefined) {
-      return typeof errorData.detail === 'string' ? errorData.detail : JSON.stringify(errorData.detail);
-    }
-  } catch {
-    return responseText;
-  }
-
-  return responseText;
-};
 
 // Helper to resize image to reduce payload size
 const resizeImage = (input: File | string, maxWidth = 1024): Promise<string> => {
@@ -219,7 +201,8 @@ export const generateHairStyle = async (
     });
 
     if (!startResponse.ok) {
-        throw new Error(await getApiErrorMessage(startResponse));
+        const errorData = await startResponse.json().catch(() => ({}));
+        throw new Error(errorData.error || `Server Error: ${startResponse.status}`);
     }
 
     const startData = await startResponse.json();
@@ -250,17 +233,14 @@ export const generateHairStyle = async (
 
             if (!statusResponse.ok) {
                 if (statusResponse.status >= 500) continue;
-                throw new Error(await getApiErrorMessage(statusResponse));
+                const errorData = await statusResponse.json().catch(() => ({}));
+                throw new Error(errorData.error || `Server Error: ${statusResponse.status}`);
             }
 
             const statusData = await statusResponse.json();
 
             if (statusData.status === 'succeeded') {
-                const outputUrl = extractReplicateOutputUrl(statusData.output);
-                if (!outputUrl) {
-                  throw new Error("Replicate completed, but did not return a valid image URL.");
-                }
-                return outputUrl;
+                return statusData.output;
             } else if (statusData.status === 'failed' || statusData.status === 'canceled') {
                 throw new Error(statusData.error || "Generation failed.");
             }
@@ -286,8 +266,8 @@ export const generateTextToImage = async (
   prompt: string,
   token: string,
   aspectRatio: '9:16' | '16:9' | 'Match Input Image' = 'Match Input Image',
-  model: string = 'bytedance/seedream-5-pro',
-  size: string = '2K',
+  model: string = 'bytedance/seedream-4.5',
+  size: string = '4K',
   outputFormat: string = 'jpeg',
   signal?: AbortSignal,
   billingFeature?: 'smart-style-changer'
@@ -323,7 +303,8 @@ export const generateTextToImage = async (
   });
 
   if (!startResponse.ok) {
-    throw new Error(await getApiErrorMessage(startResponse));
+    const errorData = await startResponse.json().catch(() => ({}));
+    throw new Error(errorData.error || `Server Error: ${startResponse.status}`);
   }
 
   const startData = await startResponse.json();
@@ -373,17 +354,14 @@ export const generateTextToImage = async (
 
       if (!statusResponse.ok) {
         if (statusResponse.status >= 500) continue;
-        throw new Error(await getApiErrorMessage(statusResponse));
+        const errorData = await statusResponse.json().catch(() => ({}));
+        throw new Error(errorData.error || `Server Error: ${statusResponse.status}`);
       }
 
       const statusData = await statusResponse.json();
 
       if (statusData.status === 'succeeded') {
-        const outputUrl = extractReplicateOutputUrl(statusData.output);
-        if (!outputUrl) {
-          throw new Error("Replicate completed, but did not return a valid image URL.");
-        }
-        return outputUrl;
+        return statusData.output;
       } else if (statusData.status === 'failed' || statusData.status === 'canceled') {
         throw new Error(statusData.error || "Generation failed.");
       }

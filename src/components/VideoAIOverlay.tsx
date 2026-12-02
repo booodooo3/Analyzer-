@@ -20,6 +20,7 @@ interface UploadedAsset {
 }
 
 const GEMINI_OMNI_MODEL = 'google/gemini-omni-1.1';
+const KLING_V4_FLASH_MODEL = 'kwaivgi/kling-v4-flash';
 
 export const VideoAIOverlay: React.FC<VideoAIOverlayProps> = ({ isOpen, onClose, getToken }) => {
   const [images, setImages] = useState<(ImageData | null)[]>([null, null]);
@@ -45,6 +46,7 @@ export const VideoAIOverlay: React.FC<VideoAIOverlayProps> = ({ isOpen, onClose,
   const [lipSyncAudio, setLipSyncAudio] = useState<{ base64: string, name: string, file?: File } | null>(null);
   const [referenceImages, setReferenceImages] = useState<UploadedAsset[]>([]);
   const [referenceVideos, setReferenceVideos] = useState<UploadedAsset[]>([]);
+  const [baseVideo, setBaseVideo] = useState<UploadedAsset | null>(null);
   const [referenceAudios, setReferenceAudios] = useState<UploadedAsset | null>(null);
   const [characterOrientation, setCharacterOrientation] = useState<'video' | 'image'>('video');
   const [pendingVideoId, setPendingVideoId] = useState<string | null>(null);
@@ -342,7 +344,8 @@ export const VideoAIOverlay: React.FC<VideoAIOverlayProps> = ({ isOpen, onClose,
   const handleReferenceVideoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     const currentCount = referenceVideos.length;
-    const maxVideos = selectedModel === GEMINI_OMNI_MODEL ? 1 : 5;
+    const isKlingV4Flash = selectedModel === KLING_V4_FLASH_MODEL;
+    const maxVideos = selectedModel === GEMINI_OMNI_MODEL ? 1 : isKlingV4Flash ? 5 - (baseVideo ? 1 : 0) : 5;
     
     if (currentCount + files.length > maxVideos) {
       setError(`You can only upload up to ${maxVideos} reference video${maxVideos === 1 ? '' : 's'} for this model.`);
@@ -350,8 +353,13 @@ export const VideoAIOverlay: React.FC<VideoAIOverlayProps> = ({ isOpen, onClose,
     }
     
     const validFiles = files.filter(file => {
-      if (file.size > 200 * 1024 * 1024) {
-        setError("One of the reference videos is too large. Max 200MB per video.");
+      const maxSize = isKlingV4Flash ? 300 * 1024 * 1024 : 200 * 1024 * 1024;
+      if (file.size > maxSize) {
+        setError(`One of the reference videos is too large. Max ${isKlingV4Flash ? 300 : 200}MB per video.`);
+        return false;
+      }
+      if (isKlingV4Flash && !/\.(mp4|mov)$/i.test(file.name)) {
+        setError("Kling 4.0 Flash reference videos must be MP4 or MOV files.");
         return false;
       }
       return true;
@@ -364,6 +372,28 @@ export const VideoAIOverlay: React.FC<VideoAIOverlayProps> = ({ isOpen, onClose,
         base64: URL.createObjectURL(file)
       }))]);
     }
+  };
+
+  const handleBaseVideoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!/\.(mp4|mov)$/i.test(file.name)) {
+      setError("Kling 4.0 Flash base videos must be MP4 or MOV files.");
+      return;
+    }
+    if (file.size > 300 * 1024 * 1024) {
+      setError("The base video is too large. Max 300MB.");
+      return;
+    }
+    if (referenceVideos.length >= 5) {
+      setError("Kling 4.0 Flash supports up to 5 videos total, including the base video.");
+      return;
+    }
+    setBaseVideo({
+      file,
+      name: file.name,
+      base64: URL.createObjectURL(file)
+    });
   };
 
   const handleReferenceAudioUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -385,7 +415,7 @@ export const VideoAIOverlay: React.FC<VideoAIOverlayProps> = ({ isOpen, onClose,
 
   const handleConvert = async () => {
     // If we're in imageToVideo mode, we MUST have at least one image or reference image or reference video
-    if (generationMode === 'imageToVideo') {
+    if (generationMode === 'imageToVideo' && selectedModel !== KLING_V4_FLASH_MODEL) {
       const primaryImage = images.find(img => img !== null);
       if (!primaryImage && referenceImages.length === 0 && referenceVideos.length === 0) {
         setError('Please upload an image, reference image, reference video, or video to edit.');
@@ -394,7 +424,7 @@ export const VideoAIOverlay: React.FC<VideoAIOverlayProps> = ({ isOpen, onClose,
     }
     
     // If textToVideo mode, we MUST have a description
-    if ((generationMode === 'textToVideo' || selectedModel === GEMINI_OMNI_MODEL) && !description.trim()) {
+    if ((generationMode === 'textToVideo' || selectedModel === GEMINI_OMNI_MODEL || selectedModel === KLING_V4_FLASH_MODEL) && !description.trim()) {
         setError('Please enter a description for the video');
         return;
     }
@@ -494,6 +524,13 @@ export const VideoAIOverlay: React.FC<VideoAIOverlayProps> = ({ isOpen, onClose,
           uploadedRefVideos = undefined; // prevent sending empty array if we cleared out blobs
       }
 
+      let uploadedBaseVideo: string | undefined;
+      if (selectedModel === KLING_V4_FLASH_MODEL && baseVideo?.file) {
+          uploadedBaseVideo = await uploadToCloudinary(baseVideo.file);
+      } else if (selectedModel === KLING_V4_FLASH_MODEL && baseVideo?.base64 && !baseVideo.base64.startsWith('blob:')) {
+          uploadedBaseVideo = baseVideo.base64;
+      }
+
       const uploadedRefImages: string[] = [];
       for (const img of referenceImages) {
           if (img.file) {
@@ -527,6 +564,7 @@ export const VideoAIOverlay: React.FC<VideoAIOverlayProps> = ({ isOpen, onClose,
             characterOrientation,
             reference_images: uploadedRefImages,
             reference_videos: uploadedRefVideos,
+            base_video: uploadedBaseVideo,
             reference_audios: uploadedRefAudios,
             video_reference_type: videoReferenceType,
             keep_original_sound: keepOriginalSound,
@@ -756,6 +794,7 @@ export const VideoAIOverlay: React.FC<VideoAIOverlayProps> = ({ isOpen, onClose,
             setImages([null, null]);
             setReferenceImages([]);
             setReferenceVideos([]);
+            setBaseVideo(null);
             setReferenceAudios(null);
             setDescription('');
         }}
@@ -787,9 +826,12 @@ export const VideoAIOverlay: React.FC<VideoAIOverlayProps> = ({ isOpen, onClose,
   ));
 
   const isGeminiOmni = selectedModel === GEMINI_OMNI_MODEL;
-  const supportsTwoImages = (selectedModel.includes('seedance') && !selectedModel.includes('fast')) || (selectedModel.includes('kling') && !selectedModel.includes('kling-v3')) || isGeminiOmni;
+  const isKlingV4Flash = selectedModel === KLING_V4_FLASH_MODEL;
+  const supportsTwoImages = (selectedModel.includes('seedance') && !selectedModel.includes('fast')) || (selectedModel.includes('kling') && !selectedModel.includes('kling-v3') && !isKlingV4Flash) || isGeminiOmni;
   const videoCost = isGeminiOmni
     ? duration - 4
+    : isKlingV4Flash
+      ? duration === 5 ? 2 : 4
     : selectedModel.includes('seedance')
       ? duration === 5 ? 3 : duration === 8 ? 5 : 7
       : duration === 5 ? 2 : 4;
@@ -974,7 +1016,7 @@ export const VideoAIOverlay: React.FC<VideoAIOverlayProps> = ({ isOpen, onClose,
                   ) : (
                     <div className="space-y-4">
                       {/* Generation mode is available for models that support text and image inputs. */}
-                      {(selectedModel.includes('seedance') || isGeminiOmni) && (
+                      {(selectedModel.includes('seedance') || isGeminiOmni || isKlingV4Flash) && (
                         <div className="flex bg-black rounded-xl p-1 border border-zinc-800">
                           <button
                             onClick={() => setGenerationMode('imageToVideo')}
@@ -1016,10 +1058,10 @@ export const VideoAIOverlay: React.FC<VideoAIOverlayProps> = ({ isOpen, onClose,
                                  </div>
                             )}
                             <div className="space-y-2">
-                                {supportsTwoImages && (
+                                {(supportsTwoImages || isKlingV4Flash) && (
                                     <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider pl-1 flex items-center gap-2">
                                         <span className="w-1.5 h-1.5 rounded-full bg-green-500"></span>
-                                        Start Frame (Image 1)
+                                        {isKlingV4Flash ? 'Start Image' : 'Start Frame (Image 1)'}
                                     </label>
                                 )}
                                 <ImageUploader 
@@ -1100,8 +1142,11 @@ export const VideoAIOverlay: React.FC<VideoAIOverlayProps> = ({ isOpen, onClose,
                                       if (!newModel.includes('seedance') && newModel !== GEMINI_OMNI_MODEL) {
                                         setGenerationMode('imageToVideo');
                                     }
-                                    if (newModel === 'kwaivgi/kling-v3-omni-video' && ![5, 10].includes(duration)) {
+                                    if ((newModel === 'kwaivgi/kling-v3-omni-video' || newModel === KLING_V4_FLASH_MODEL) && ![5, 10].includes(duration)) {
                                         setDuration(5);
+                                    }
+                                    if (newModel === KLING_V4_FLASH_MODEL) {
+                                      setAspectRatio('16:9');
                                     }
                                     if (newModel.includes('seedance') && ![5, 8, 10].includes(duration)) {
                                       setDuration(10);
@@ -1122,6 +1167,7 @@ export const VideoAIOverlay: React.FC<VideoAIOverlayProps> = ({ isOpen, onClose,
                                   <option value="bytedance/seedance-2.0" className="text-purple-500 font-bold">Seedance 2.0</option>
                                   <option value="bytedance/seedance-2.5" className="text-red-500 font-bold">Seedance 2.5</option>
                                   <option value="kwaivgi/kling-v3-omni-video" className="text-blue-500 font-bold">Kling V3 Omni Video</option>
+                                  <option value={KLING_V4_FLASH_MODEL} className="text-blue-400 font-bold">Kling 4.0 Flash</option>
                               </select>
                           </div>
 
@@ -1130,11 +1176,13 @@ export const VideoAIOverlay: React.FC<VideoAIOverlayProps> = ({ isOpen, onClose,
               </div>
 
                     <div className="space-y-2">
-                  {((selectedModel.includes('seedance') || selectedModel === 'kwaivgi/kling-v3-omni-video' || isGeminiOmni) && (generationMode === 'imageToVideo' || isGeminiOmni)) && (
+                  {((selectedModel.includes('seedance') || selectedModel === 'kwaivgi/kling-v3-omni-video' || isGeminiOmni || isKlingV4Flash) && (generationMode === 'imageToVideo' || isGeminiOmni || isKlingV4Flash)) && (
                       <div className="flex flex-wrap justify-end gap-x-3 gap-y-2 mt-1 mb-2">
                           {(isGeminiOmni ? [5, 6, 7, 8, 9, 10] : selectedModel.includes('seedance') ? [5, 8, 10] : [5, 10]).map(seconds => {
                             const points = isGeminiOmni
                               ? seconds - 4
+                              : isKlingV4Flash
+                                ? seconds === 5 ? 2 : 4
                               : selectedModel.includes('seedance')
                                 ? seconds === 5 ? 3 : seconds === 8 ? 5 : 7
                                 : seconds === 5 ? 2 : 4;
@@ -1176,7 +1224,7 @@ export const VideoAIOverlay: React.FC<VideoAIOverlayProps> = ({ isOpen, onClose,
               <div className="grid grid-cols-1 gap-4">
               <div className="grid grid-cols-1 gap-4">
                 <div className="flex gap-4">
-                  <div className="flex-1">
+                  {!isKlingV4Flash && <div className="flex-1">
                     <label className="text-xs font-bold text-zinc-400 uppercase tracking-wider">Resolution</label>
                     <select
                       value={resolution}
@@ -1198,7 +1246,7 @@ export const VideoAIOverlay: React.FC<VideoAIOverlayProps> = ({ isOpen, onClose,
                         </>
                       )}
                     </select>
-                  </div>
+                  </div>}
                   <div className="flex-1">
                     <label className="text-xs font-bold text-zinc-400 uppercase tracking-wider">Aspect Ratio</label>
                     <select
@@ -1208,7 +1256,8 @@ export const VideoAIOverlay: React.FC<VideoAIOverlayProps> = ({ isOpen, onClose,
                     >
                       <option value="16:9">16:9</option>
                       <option value="9:16">9:16</option>
-                      {!isGeminiOmni && (
+                      {isKlingV4Flash && <option value="21:9">21:9</option>}
+                      {!isGeminiOmni && !isKlingV4Flash && (
                         <>
                           <option value="1:1">1:1</option>
                           <option value="4:5">4:5</option>
@@ -1221,7 +1270,7 @@ export const VideoAIOverlay: React.FC<VideoAIOverlayProps> = ({ isOpen, onClose,
                   </div>
                 </div>
               </div>
-                {(selectedModel.includes('seedance') || selectedModel === 'kwaivgi/kling-v3-omni-video' || isGeminiOmni) && (
+                {(selectedModel.includes('seedance') || selectedModel === 'kwaivgi/kling-v3-omni-video' || isGeminiOmni || isKlingV4Flash) && (
                   <>
                     <div className="flex gap-4">
                       {selectedModel.includes('seedance') && (
@@ -1285,6 +1334,8 @@ export const VideoAIOverlay: React.FC<VideoAIOverlayProps> = ({ isOpen, onClose,
                         <p className="text-[10px] text-zinc-500 mb-2">
                           {isGeminiOmni
                             ? 'Reference images for subject, style, or scene guidance. Use alongside the optional start and last frame.'
+                            : isKlingV4Flash
+                            ? 'Add up to 9 reference images. With a start image, the model supports 10 images total.'
                             : selectedModel === 'kwaivgi/kling-v3-omni-video'
                             ? 'Reference images for elements, scenes, or styles. Supports .jpg/.jpeg/.png. Max 7 without video, 4 with video.'
                             : 'Reference images (up to 9) for character consistency, style guidance, and scene composition. Cannot be used together with first/last frame images. You can reference them in your prompt as [Image1], [Image2], etc.'}
@@ -1333,12 +1384,12 @@ export const VideoAIOverlay: React.FC<VideoAIOverlayProps> = ({ isOpen, onClose,
 
                         <div className="flex-1">
                         <label className="text-xs font-bold text-zinc-400 uppercase tracking-wider">Reference Videos (Optional)</label>
-                        <p className="text-[10px] text-zinc-500 mb-2">{isGeminiOmni ? 'Use one video as a visual reference or source for editing.' : 'For motion transfer, style reference, and editing. Reference them in your prompt as [Video1], [Video2], etc.'}</p>
+                        <p className="text-[10px] text-zinc-500 mb-2">{isGeminiOmni ? 'Use one video as a visual reference or source for editing.' : isKlingV4Flash ? 'Use up to 5 videos total, including the optional base video.' : 'For motion transfer, style reference, and editing. Reference them in your prompt as [Video1], [Video2], etc.'}</p>
                         <div className="relative group mt-1">
                             <input
                                 type="file"
                                 multiple={!isGeminiOmni}
-                                accept="video/mp4,video/webm,video/quicktime"
+                                accept={isKlingV4Flash ? "video/mp4,video/quicktime" : "video/mp4,video/webm,video/quicktime"}
                                 onChange={handleReferenceVideoUpload}
                                 className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
                             />
@@ -1373,7 +1424,35 @@ export const VideoAIOverlay: React.FC<VideoAIOverlayProps> = ({ isOpen, onClose,
                         )}
                       </div>
 
-                      {!isGeminiOmni && <div className="flex-1">
+                      {isKlingV4Flash && (
+                        <div className="flex-1">
+                          <label className="text-xs font-bold text-zinc-400 uppercase tracking-wider">Base Video (Optional)</label>
+                          <p className="text-[10px] text-zinc-500 mb-2">Edit an existing MP4 or MOV video, up to 300MB.</p>
+                          <div className="relative group mt-1">
+                            <input
+                              type="file"
+                              accept="video/mp4,video/quicktime"
+                              onChange={handleBaseVideoUpload}
+                              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+                            />
+                            <button className={`w-full flex items-center justify-center gap-2 bg-zinc-900/50 hover:bg-zinc-800 border border-dashed py-2.5 rounded-xl transition-all ${baseVideo ? 'border-blue-500 text-blue-500' : 'border-zinc-700 text-zinc-400 hover:border-blue-500/50 hover:text-blue-400'}`}>
+                              <Upload className="w-4 h-4" />
+                              <span className="text-xs font-medium">{baseVideo?.name || 'Upload Base Video'}</span>
+                            </button>
+                          </div>
+                          {baseVideo && (
+                            <button
+                              type="button"
+                              onClick={() => setBaseVideo(null)}
+                              className="mt-2 text-xs text-red-400 hover:text-red-300"
+                            >
+                              Remove base video
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      {!isGeminiOmni && !isKlingV4Flash && <div className="flex-1">
                         <label className="text-xs font-bold text-zinc-400 uppercase tracking-wider">Reference Audio (Optional)</label>
                         <div className="relative group mt-1">
                             <input
@@ -1450,7 +1529,7 @@ export const VideoAIOverlay: React.FC<VideoAIOverlayProps> = ({ isOpen, onClose,
 
               <Button 
                   onClick={handleConvert}
-                  disabled={(generationMode === 'imageToVideo' && activeImageCount === 0 && referenceImages.length === 0 && referenceVideos.length === 0) || isConverting || (generationMode === 'textToVideo' && !description.trim())}
+                  disabled={(selectedModel !== KLING_V4_FLASH_MODEL && generationMode === 'imageToVideo' && activeImageCount === 0 && referenceImages.length === 0 && referenceVideos.length === 0) || isConverting || ((generationMode === 'textToVideo' || selectedModel === KLING_V4_FLASH_MODEL) && !description.trim())}
                   isLoading={isConverting}
                   className={`w-full font-bold py-4 rounded-xl transition-all duration-300 ${
                     isConverting 
@@ -1464,6 +1543,8 @@ export const VideoAIOverlay: React.FC<VideoAIOverlayProps> = ({ isOpen, onClose,
               >
                   {isConverting
                     ? 'Generating Video...'
+                    : isKlingV4Flash
+                        ? `Generate Video (${videoCost} Points)`
                     : generationMode === 'textToVideo' && !isGeminiOmni
                         ? 'Generate Video from Text (5 Credits)'
                       : isGeminiOmni

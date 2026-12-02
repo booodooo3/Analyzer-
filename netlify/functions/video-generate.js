@@ -4,6 +4,7 @@ import Replicate from "replicate";
 const clerkClient = createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY });
 const replicate = new Replicate({ auth: process.env.REPLICATE_API_TOKEN });
 const geminiOmniCosts = { 5: 1, 6: 2, 7: 3, 8: 4, 9: 5, 10: 6 };
+const klingV4FlashModel = "kwaivgi/kling-v4-flash";
 const geminiOmniCameraInstructions = {
     "Zoom In": "use a smooth camera zoom-in",
     "Zoom Out": "use a smooth camera zoom-out",
@@ -86,6 +87,8 @@ export default async (req, context) => {
                                     throw new Error(`Missing saved video cost for prediction ${predictionId}`);
                                 }
                                 cost = savedCost;
+                            } else if (model === klingV4FlashModel) {
+                                cost = duration === 5 ? 2 : 4;
                             } else {
                                 cost = 4;
                                 if (duration === 5) {
@@ -161,9 +164,9 @@ export default async (req, context) => {
             
             const currentCredits = typeof user.publicMetadata.credits === 'number' ? user.publicMetadata.credits : 3;
             
-            const { image, image2, description, duration, cameraEffect, aiFilter, model, aspectRatio, audioFile, videoInput, characterOrientation, video_path, resolution, seed, reference_images, reference_videos, reference_audios, video_reference_type, keep_original_sound, generate_audio } = await req.json();
+            const { image, image2, description, duration, cameraEffect, aiFilter, model, aspectRatio, audioFile, videoInput, characterOrientation, video_path, resolution, seed, reference_images, reference_videos, base_video, reference_audios, video_reference_type, keep_original_sound, generate_audio } = await req.json();
 
-            if (model === "google/gemini-omni-1.1" && (typeof description !== "string" || !description.trim())) {
+            if ((model === "google/gemini-omni-1.1" || model === klingV4FlashModel) && (typeof description !== "string" || !description.trim())) {
                 return new Response(JSON.stringify({ error: "Enter a prompt to generate a video." }), { status: 400, headers });
             }
 
@@ -174,6 +177,11 @@ export default async (req, context) => {
                     return new Response(JSON.stringify({ error: "Choose a video duration between 5 and 10 seconds." }), { status: 400, headers });
                 }
                 cost = geminiOmniCosts[duration];
+            } else if (model === klingV4FlashModel) {
+                if (![5, 10].includes(duration)) {
+                    return new Response(JSON.stringify({ error: "Choose a video duration of 5 or 10 seconds." }), { status: 400, headers });
+                }
+                cost = duration === 5 ? 2 : 4;
             } else if (duration === 5) {
                 cost = 2;
             }
@@ -239,6 +247,9 @@ export default async (req, context) => {
             } else if (model === 'kwaivgi/kling-v3-omni-video') {
                 modelOwner = "kwaivgi";
                 modelName = "kling-v3-omni-video";
+            } else if (model === klingV4FlashModel) {
+                modelOwner = "kwaivgi";
+                modelName = "kling-v4-flash";
             } else if (model === 'kwaivgi/kling-v2.6-motion-control') {
                 modelOwner = "kwaivgi";
                 modelName = "kling-v2.6-motion-control";
@@ -398,6 +409,24 @@ export default async (req, context) => {
                 }
                 if (aspectRatio !== "Match Input Image") {
                     input.aspect_ratio = aspectRatio || "16:9";
+                }
+            } else if (model === klingV4FlashModel) {
+                input = {
+                    prompt: enhancedPrompt || "",
+                    duration,
+                    aspect_ratio: ["16:9", "9:16", "1:1", "21:9"].includes(aspectRatio) ? aspectRatio : "16:9"
+                };
+                if (image) {
+                    input.start_image = image;
+                }
+                if (reference_images && reference_images.length > 0) {
+                    input.reference_images = reference_images.slice(0, 10 - (image ? 1 : 0));
+                }
+                if (base_video) {
+                    input.base_video = base_video;
+                }
+                if (reference_videos && reference_videos.length > 0) {
+                    input.reference_videos = reference_videos.slice(0, base_video ? 4 : 5);
                 }
             } else if (modelOwner === "kwaivgi") {
                 input = {

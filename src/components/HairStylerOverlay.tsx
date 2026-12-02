@@ -291,6 +291,7 @@ const text = {
     result: 'Generated Result',
     download: 'Download Image',
     downloadError: 'Could not download the image. Please try again.',
+    imageLoadError: 'The generated image could not be displayed. Please generate it again.',
     imageExpiryWarning: 'Automatically deleted 5 minutes after generation.',
     expiresIn: 'Expires in',
     uploadError: 'Could not read the image. Please choose another photo.',
@@ -327,6 +328,7 @@ const text = {
     result: 'النتيجة',
     download: 'تنزيل الصورة',
     downloadError: 'تعذر تنزيل الصورة. حاول مرة أخرى.',
+    imageLoadError: 'تعذر عرض الصورة الناتجة. يرجى إنشاء صورة جديدة.',
     imageExpiryWarning: 'تحذف الصورة تلقائياً بعد 5 دقائق من إنشائها.',
     expiresIn: 'الوقت المتبقي',
     uploadError: 'تعذرت قراءة الصورة. اختر صورة أخرى.',
@@ -381,6 +383,8 @@ export const HairStylerOverlay: React.FC<HairStylerOverlayProps> = ({ isOpen, on
     reader.onload = () => {
       if (typeof reader.result === 'string') {
         setUserImage(reader.result);
+        setGeneratedImages([]);
+        setSelectedImageId(null);
         setError(null);
       }
     };
@@ -407,6 +411,7 @@ export const HairStylerOverlay: React.FC<HairStylerOverlayProps> = ({ isOpen, on
       setError(null);
     } catch (downloadError) {
       console.error('Smart Style Changer download failed:', downloadError);
+      window.open(activeImage.url, '_blank', 'noopener,noreferrer');
       setError(copy.downloadError);
     }
   };
@@ -566,7 +571,9 @@ export const HairStylerOverlay: React.FC<HairStylerOverlayProps> = ({ isOpen, on
                 type="button"
                 onClick={() => {
                   setUserImage(null);
-                  setResultImage(null);
+                  setGeneratedImages([]);
+                  setSelectedImageId(null);
+                  setError(null);
                 }}
                 aria-label={copy.removePhoto}
                 className="absolute right-1 top-1 rounded-full bg-red-500 p-1 text-white hover:bg-red-400"
@@ -730,7 +737,12 @@ export const HairStylerOverlay: React.FC<HairStylerOverlayProps> = ({ isOpen, on
             </div>
             <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_220px]">
               <div className="flex min-h-56 items-center justify-center rounded-lg border border-[#303441] bg-[#171a23] p-2 sm:min-h-80">
-                <img src={activeImage.url} alt={copy.result} className="max-h-[38rem] max-w-full rounded-lg object-contain" />
+                <img
+                  src={activeImage.url}
+                  alt={copy.result}
+                  onError={() => setError(copy.imageLoadError)}
+                  className="max-h-[38rem] max-w-full rounded-lg object-contain"
+                />
               </div>
               <aside className="flex flex-col gap-3" aria-label={copy.result}>
                 {generatedImages.map((image, index) => {

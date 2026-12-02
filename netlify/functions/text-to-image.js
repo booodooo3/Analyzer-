@@ -5,9 +5,41 @@ import { extractReplicateOutputUrl } from "../../src/services/replicateOutput.js
 
 const clerkClient = createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY });
 
+const prepareReplicateImage = (image) => {
+  if (typeof image !== "string" || !image.trim()) {
+    throw new Error("Reference images must be non-empty image strings.");
+  }
+
+  if (image.startsWith("data:")) {
+    const match = /^data:(image\/[a-z0-9.+-]+);base64,([a-z0-9+/]+={0,2})$/i.exec(image);
+    if (!match) {
+      throw new Error("Invalid image data. Please upload a supported image.");
+    }
+
+    return new Blob([Buffer.from(match[2], "base64")], { type: match[1] });
+  }
+
+  try {
+    const imageUrl = new URL(image);
+    if (imageUrl.protocol === "http:" || imageUrl.protocol === "https:") return image;
+  } catch {
+    throw new Error("Reference images must be valid HTTP(S) URLs or base64 image data.");
+  }
+
+  throw new Error("Reference images must be valid HTTP(S) URLs or base64 image data.");
+};
+
 export const createTextToImageHandler = (billingFeature) => async (req, context) => {
   const replicate = new Replicate({
     auth: process.env.REPLICATE_API_TOKEN,
+    fetch: async (input, init) => {
+      const response = await fetch(input, init);
+      if (response.status === 422) {
+        const responseText = await response.clone().text();
+        console.error("Replicate 422 response.text:", responseText);
+      }
+      return response;
+    },
   });
 
   const headers = {
@@ -31,7 +63,10 @@ export const createTextToImageHandler = (billingFeature) => async (req, context)
       if (prediction.status === "succeeded") {
         const finalImageUrl = extractReplicateOutputUrl(prediction.output);
         if (!finalImageUrl) {
-          return new Response(JSON.stringify({ error: "Prediction succeeded but returned no usable image URL." }), { status: 502, headers });
+          return new Response(JSON.stringify({
+            status: "failed",
+            error: "Prediction succeeded but returned no usable image URL.",
+          }), { headers });
         }
         
         return new Response(JSON.stringify({
@@ -44,7 +79,9 @@ export const createTextToImageHandler = (billingFeature) => async (req, context)
          return new Response(JSON.stringify({ status: prediction.status }), { headers });
       }
     } catch (error) {
-      return new Response(JSON.stringify({ error: error.message }), { status: 500, headers });
+      const status = Number.isInteger(error?.response?.status) ? error.response.status : 500;
+      console.error("Replicate prediction lookup failed", { predictionId, status, error: error.message });
+      return new Response(JSON.stringify({ error: error.message || "Failed to fetch prediction." }), { status, headers });
     }
   }
 
@@ -100,6 +137,19 @@ export const createTextToImageHandler = (billingFeature) => async (req, context)
       size = "4K",
       outputFormat = "jpeg",
     } = body;
+
+    if (images !== undefined && !Array.isArray(images)) {
+      return new Response(JSON.stringify({ error: "Reference images must be provided as an array." }), { status: 400, headers });
+    }
+
+    let replicateImages = images;
+    if (Array.isArray(images)) {
+      try {
+        replicateImages = images.map(prepareReplicateImage);
+      } catch (error) {
+        return new Response(JSON.stringify({ error: error.message }), { status: 400, headers });
+      }
+    }
 
     if (billingFeature === "smart-style-changer" && size !== "2K" && size !== "4K") {
       return new Response(JSON.stringify({ error: "Unsupported Smart Style Changer resolution." }), { status: 400, headers });
@@ -160,8 +210,8 @@ export const createTextToImageHandler = (billingFeature) => async (req, context)
           disable_safety_checker: true,
         };
 
-    if (images && images.length > 0) {
-      input.image_input = images; // Pass array of images directly
+    if (replicateImages && replicateImages.length > 0) {
+      input.image_input = replicateImages;
     } else {
       // Fallback if no image provided
       input.aspect_ratio = "1:1"; 
@@ -191,7 +241,8 @@ export const createTextToImageHandler = (billingFeature) => async (req, context)
 
   } catch (error) {
     console.error("Handler Error:", error);
-    return new Response(JSON.stringify({ error: error.message || "Internal Server Error" }), { status: 500, headers });
+    const status = Number.isInteger(error?.response?.status) ? error.response.status : 500;
+    return new Response(JSON.stringify({ error: error.message || "Internal Server Error" }), { status, headers });
   }
 };
 

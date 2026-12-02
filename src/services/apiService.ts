@@ -1,4 +1,23 @@
 import { ImageData, GarmentType } from '../types';
+import { extractReplicateOutputUrl } from './replicateOutput.js';
+
+const readApiError = async (response: Response) => {
+  const responseText = await response.text();
+  let message = responseText || `Server Error: ${response.status}`;
+
+  try {
+    const errorData = JSON.parse(responseText);
+    if (typeof errorData.error === 'string' && errorData.error) {
+      message = errorData.error;
+    } else if (errorData.detail !== undefined) {
+      message = typeof errorData.detail === 'string' ? errorData.detail : JSON.stringify(errorData.detail);
+    }
+  } catch {
+    // Keep the original response body when it is not JSON.
+  }
+
+  return { message, responseText };
+};
 
 // Helper to resize image to reduce payload size
 const resizeImage = (input: File | string, maxWidth = 1024): Promise<string> => {
@@ -303,16 +322,30 @@ export const generateTextToImage = async (
   });
 
   if (!startResponse.ok) {
-    const errorData = await startResponse.json().catch(() => ({}));
-    throw new Error(errorData.error || `Server Error: ${startResponse.status}`);
+    const { message, responseText } = await readApiError(startResponse);
+    console.error('Text-to-image start failed', { status: startResponse.status, responseText });
+    throw new Error(message);
   }
 
-  const startData = await startResponse.json();
-  const predictionId = startData.id;
+  const startText = await startResponse.text();
+  let startData: { id?: unknown };
+  try {
+    startData = JSON.parse(startText);
+  } catch {
+    console.error('Text-to-image start returned invalid JSON', startText);
+    throw new Error('The server returned an invalid prediction response.');
+  }
+  if (!startData || typeof startData !== 'object') {
+    console.error('Text-to-image start returned an invalid response shape', startText);
+    throw new Error('The server returned an invalid prediction response.');
+  }
+  const predictionId = typeof startData.id === 'string' ? startData.id.trim() : '';
 
   if (!predictionId) {
+    console.error('Text-to-image start response did not contain a prediction ID', startText);
     throw new Error("No prediction ID returned from server.");
   }
+  console.info('Text-to-image prediction started', { predictionId });
 
   // Poll for status
   const pollInterval = 3000;
@@ -343,28 +376,12 @@ export const generateTextToImage = async (
         throw new Error("Generation canceled by user");
     }
 
+    let statusResponse: Response;
     try {
-      const statusResponse = await fetch(`${apiPath}?id=${encodeURIComponent(predictionId)}`, {
-         headers: { 'Authorization': `Bearer ${token}` },
-         signal
+      statusResponse = await fetch(`${apiPath}?id=${encodeURIComponent(predictionId)}`, {
+        headers: { 'Authorization': `Bearer ${token}` },
+        signal
       });
-          
-      // Reset error counter on successful fetch
-      consecutiveFetchErrors = 0;
-
-      if (!statusResponse.ok) {
-        if (statusResponse.status >= 500) continue;
-        const errorData = await statusResponse.json().catch(() => ({}));
-        throw new Error(errorData.error || `Server Error: ${statusResponse.status}`);
-      }
-
-      const statusData = await statusResponse.json();
-
-      if (statusData.status === 'succeeded') {
-        return statusData.output;
-      } else if (statusData.status === 'failed' || statusData.status === 'canceled') {
-        throw new Error(statusData.error || "Generation failed.");
-      }
     } catch (fetchErr: any) {
       if (fetchErr.name === 'AbortError') {
           // If aborted during fetch, it's a cancellation
@@ -380,6 +397,55 @@ export const generateTextToImage = async (
         throw new Error(`Network Error: Connection lost during generation. (${fetchErr.message})`);
       }
       continue;
+    }
+
+    if (!statusResponse.ok) {
+      const { message, responseText } = await readApiError(statusResponse);
+      console.error('Text-to-image status request failed', {
+        predictionId,
+        status: statusResponse.status,
+        responseText,
+      });
+      if (statusResponse.status >= 500) {
+        consecutiveFetchErrors++;
+        if (consecutiveFetchErrors >= maxConsecutiveFetchErrors) {
+          throw new Error(`Server Error (${statusResponse.status}): ${message}`);
+        }
+        continue;
+      }
+      throw new Error(`Server Error (${statusResponse.status}): ${message}`);
+    }
+
+    consecutiveFetchErrors = 0;
+    const statusText = await statusResponse.text();
+    let statusData: { status?: string; output?: unknown; error?: string };
+    try {
+      statusData = JSON.parse(statusText);
+    } catch {
+      console.error('Text-to-image status returned invalid JSON', { predictionId, statusText });
+      throw new Error('The server returned an invalid prediction status response.');
+    }
+    if (!statusData || typeof statusData !== 'object') {
+      console.error('Text-to-image status returned an invalid response shape', { predictionId, statusText });
+      throw new Error('The server returned an invalid prediction status response.');
+    }
+
+    if (statusData.status === 'succeeded') {
+      const outputUrl = extractReplicateOutputUrl(statusData.output);
+      if (!outputUrl) {
+        console.error('Prediction succeeded without a usable image URL', {
+          predictionId,
+          outputType: Array.isArray(statusData.output) ? 'array' : typeof statusData.output,
+          outputKeys: statusData.output && typeof statusData.output === 'object'
+            ? Object.keys(statusData.output)
+            : [],
+        });
+        throw new Error('Prediction succeeded but returned no usable image URL.');
+      }
+      return outputUrl;
+    }
+    if (statusData.status === 'failed' || statusData.status === 'canceled') {
+      throw new Error(statusData.error || `Generation ${statusData.status}.`);
     }
   }
   throw new Error("Timeout waiting for generation.");

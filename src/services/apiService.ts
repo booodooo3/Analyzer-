@@ -266,8 +266,8 @@ export const generateTextToImage = async (
   prompt: string,
   token: string,
   aspectRatio: '9:16' | '16:9' | 'Match Input Image' = 'Match Input Image',
-  model: string = 'bytedance/seedream-4.5',
-  size: string = '4K',
+  model: string = 'bytedance/seedream-5-pro',
+  size: string = '2K',
   outputFormat: string = 'jpeg',
   signal?: AbortSignal,
   billingFeature?: 'smart-style-changer'

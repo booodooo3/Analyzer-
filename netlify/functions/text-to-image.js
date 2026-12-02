@@ -98,13 +98,38 @@ export const createTextToImageHandler = (billingFeature) => async (req, context)
     const {
       images,
       prompt,
-      model = "bytedance/seedream-4.5",
-      size = "4K",
+      model = "bytedance/seedream-5-pro",
+      size = model === "bytedance/seedream-5-pro" ? "2K" : "4K",
       outputFormat = "jpeg",
     } = body;
 
     if (billingFeature === "smart-style-changer" && size !== "2K" && size !== "4K") {
       return new Response(JSON.stringify({ error: "Unsupported Smart Style Changer resolution." }), { status: 400, headers });
+    }
+
+    let aspect = body.aspectRatio || "match_input_image";
+    if (aspect === "Match Input Image") aspect = "match_input_image";
+
+    if (model === "bytedance/seedream-5-pro") {
+      const supportedAspectRatios = ["match_input_image", "1:1", "4:3", "3:4", "16:9", "9:16", "3:2", "2:3", "21:9"];
+      if (images !== undefined && (!Array.isArray(images) || images.some((image) => typeof image !== "string"))) {
+        return new Response(JSON.stringify({ error: "Seedream 5 Pro reference images must be provided as an array of image URLs." }), { status: 400, headers });
+      }
+      if (Array.isArray(images) && images.length > 10) {
+        return new Response(JSON.stringify({ error: "Seedream 5 Pro supports up to 10 reference images." }), { status: 400, headers });
+      }
+      if (!["1K", "1.5K", "2K", "auto"].includes(size)) {
+        return new Response(JSON.stringify({ error: "Unsupported Seedream 5 Pro resolution." }), { status: 400, headers });
+      }
+      if (!["png", "jpeg"].includes(outputFormat)) {
+        return new Response(JSON.stringify({ error: "Seedream 5 Pro supports PNG and JPEG output." }), { status: 400, headers });
+      }
+      if (!supportedAspectRatios.includes(aspect)) {
+        return new Response(JSON.stringify({ error: "Unsupported Seedream 5 Pro aspect ratio." }), { status: 400, headers });
+      }
+      if (typeof prompt !== "string" || prompt.length > 4000) {
+        return new Response(JSON.stringify({ error: "Prompt must be 4000 characters or fewer." }), { status: 400, headers });
+      }
     }
 
     // 1. Verify Auth & Credits
@@ -142,9 +167,6 @@ export const createTextToImageHandler = (billingFeature) => async (req, context)
     }
 
     // 2. Prepare input for the selected Replicate model
-    // Accept aspectRatio from frontend, fallback to match_input_image
-    let aspect = body.aspectRatio || "match_input_image";
-    if (aspect === "Match Input Image") aspect = "match_input_image";
     const input = model === "google/nano-banana-2.1"
       ? {
           prompt: prompt || "A creative image",
@@ -158,8 +180,9 @@ export const createTextToImageHandler = (billingFeature) => async (req, context)
           prompt: prompt || "A creative image",
           size: size,
           aspect_ratio: aspect,
-          output_format: outputFormat,
-          disable_safety_checker: true,
+          ...(model === "bytedance/seedream-5-pro"
+            ? { output_format: outputFormat }
+            : { disable_safety_checker: true }),
         };
 
     if (images && images.length > 0) {

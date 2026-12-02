@@ -4,6 +4,22 @@ import { createClerkClient } from "@clerk/clerk-sdk-node";
 
 const clerkClient = createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY });
 
+const getOutputUrl = (output) => {
+  if (typeof output === "string") return output;
+  if (Array.isArray(output)) return getOutputUrl(output[0]);
+  if (!output || typeof output !== "object") return null;
+
+  const url = output.url;
+  if (typeof url === "string") return url;
+  if (url instanceof URL) return url.toString();
+  if (typeof url === "function") {
+    const resolvedUrl = url.call(output);
+    if (typeof resolvedUrl === "string") return resolvedUrl;
+    if (resolvedUrl instanceof URL) return resolvedUrl.toString();
+  }
+  return null;
+};
+
 export const createTextToImageHandler = (billingFeature) => async (req, context) => {
   const replicate = new Replicate({
     auth: process.env.REPLICATE_API_TOKEN,
@@ -28,12 +44,9 @@ export const createTextToImageHandler = (billingFeature) => async (req, context)
       const prediction = await replicate.predictions.get(predictionId);
       
       if (prediction.status === "succeeded") {
-        let finalImageUrl = prediction.output;
-        // Handle different output formats (array or object)
-        if (Array.isArray(prediction.output) && prediction.output.length > 0) {
-             finalImageUrl = prediction.output[0];
-        } else if (prediction.output?.url) {
-             finalImageUrl = prediction.output.url.toString();
+        const finalImageUrl = getOutputUrl(prediction.output);
+        if (!finalImageUrl) {
+          return new Response(JSON.stringify({ error: "Prediction succeeded but returned no usable image URL." }), { status: 502, headers });
         }
         
         return new Response(JSON.stringify({

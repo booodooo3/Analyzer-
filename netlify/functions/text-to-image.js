@@ -4,6 +4,17 @@ import { createClerkClient } from "@clerk/clerk-sdk-node";
 
 const clerkClient = createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY });
 
+const prepareReplicateImage = (image) => {
+  if (typeof image !== "string" || !image.startsWith("data:")) return image;
+
+  const match = /^data:(image\/[a-z0-9.+-]+);base64,([a-z0-9+/]+={0,2})$/i.exec(image);
+  if (!match) {
+    throw new Error("Invalid image data. Please upload a supported image.");
+  }
+
+  return new Blob([Buffer.from(match[2], "base64")], { type: match[1] });
+};
+
 export const createTextToImageHandler = (billingFeature) => async (req, context) => {
   const replicate = new Replicate({
     auth: process.env.REPLICATE_API_TOKEN,
@@ -132,6 +143,15 @@ export const createTextToImageHandler = (billingFeature) => async (req, context)
       }
     }
 
+    let replicateImages = images;
+    if (Array.isArray(images)) {
+      try {
+        replicateImages = images.map(prepareReplicateImage);
+      } catch (error) {
+        return new Response(JSON.stringify({ error: error.message }), { status: 400, headers });
+      }
+    }
+
     // 1. Verify Auth & Credits
     let userId;
     let currentCredits;
@@ -185,8 +205,8 @@ export const createTextToImageHandler = (billingFeature) => async (req, context)
             : { disable_safety_checker: true }),
         };
 
-    if (images && images.length > 0) {
-      input.image_input = images; // Pass array of images directly
+    if (replicateImages && replicateImages.length > 0) {
+      input.image_input = replicateImages;
     } else {
       // Fallback if no image provided
       input.aspect_ratio = "1:1"; 

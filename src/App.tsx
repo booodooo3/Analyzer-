@@ -1145,10 +1145,10 @@ const App: React.FC = () => {
                         </div>
 
                         <div className="border-l-2 border-emerald-500 pl-3">
-                            <h4 className="text-emerald-400 font-semibold text-sm">Seedream 4.5 & 5 Pro (Tex 2 Img)</h4>
+                            <h4 className="text-emerald-400 font-semibold text-sm">Seedream 4.5 (Tex 2 Img)</h4>
                             <p className="text-xs text-zinc-400 mt-1">
                                 <strong>Best for:</strong> High-end text-to-image generation and image manipulation.
-                                <br/><strong>Features:</strong> Upload up to 14 reference images. Includes a new <strong>Face & Expression</strong> tool to instantly apply various facial expressions (e.g., Kiss, Laugh, Angry, Look Forward) to a single base image.
+                                <br/><strong>Features:</strong> Upload up to 14 reference images.
                             </p>
                         </div>
                     </div>
@@ -1161,7 +1161,7 @@ const App: React.FC = () => {
                     </h3>
                     <div className="text-sm text-zinc-400 leading-relaxed">
                         <ul className="list-disc pl-5 space-y-2">
-                            <li><strong>New Features:</strong> Added <code>kwaivgi/kling-v3-omni-video</code> to Video AI, and introduced the <strong>Face & Expression</strong> modifier for Seedream models in Tex 2 Img.</li>
+                            <li><strong>New Features:</strong> Added <code>kwaivgi/kling-v3-omni-video</code> to Video AI.</li>
                             <li><strong>Seedance 2.0 Pricing Update:</strong> Adjusted credit system to provide flexible options (5s for 3 credits, 8s for 5 credits, 10s for 7 credits).</li>
                             <li><strong>Smart Style Changer:</strong> Upload a portrait and customize its style with Google Nano Banana 2.1 at 2K (0.5 credits) or Gold 4K (1 credit) resolution.</li>
                             <li><strong>Tex 2 Img Tweaks:</strong> We removed the double-click image description feature to streamline the interface and prevent accidental popups.</li>

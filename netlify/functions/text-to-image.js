@@ -1,24 +1,9 @@
 
 import Replicate from "replicate";
 import { createClerkClient } from "@clerk/clerk-sdk-node";
+import { extractReplicateOutputUrl } from "../../src/services/replicateOutput.js";
 
 const clerkClient = createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY });
-
-const getOutputUrl = (output) => {
-  if (typeof output === "string") return output;
-  if (Array.isArray(output)) return getOutputUrl(output[0]);
-  if (!output || typeof output !== "object") return null;
-
-  const url = output.url;
-  if (typeof url === "string") return url;
-  if (url instanceof URL) return url.toString();
-  if (typeof url === "function") {
-    const resolvedUrl = url.call(output);
-    if (typeof resolvedUrl === "string") return resolvedUrl;
-    if (resolvedUrl instanceof URL) return resolvedUrl.toString();
-  }
-  return null;
-};
 
 export const createTextToImageHandler = (billingFeature) => async (req, context) => {
   const replicate = new Replicate({
@@ -44,7 +29,7 @@ export const createTextToImageHandler = (billingFeature) => async (req, context)
       const prediction = await replicate.predictions.get(predictionId);
       
       if (prediction.status === "succeeded") {
-        const finalImageUrl = getOutputUrl(prediction.output);
+        const finalImageUrl = extractReplicateOutputUrl(prediction.output);
         if (!finalImageUrl) {
           return new Response(JSON.stringify({ error: "Prediction succeeded but returned no usable image URL." }), { status: 502, headers });
         }
